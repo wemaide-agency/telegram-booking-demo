@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Telegram booking demo · WeMAIde</title>
+<style>
+*{box-sizing:border-box}
+body{background:#f4f4ed;color:#181c20;font:16px/1.5 system-ui,sans-serif;margin:auto;max-width:1040px;padding:clamp(14px,4vw,48px)}
+header,.row,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{border-bottom:1px solid #bebfb8;padding-bottom:14px}
+a{color:inherit;text-underline-offset:4px}
+mark{background:#ffda50;padding:2px 4px;border-radius:4px}
+h1{font-size:clamp(34px,6vw,64px);letter-spacing:-.06em;line-height:1.03;margin:32px 0 12px}
+h2{font-size:22px;letter-spacing:-.035em;margin:0 0 14px}
+p{margin:0 0 20px;max-width:65ch}
+main{display:grid;grid-template-columns:1fr 1.16fr;gap:14px}
+section{padding:clamp(14px,3vw,28px);border-radius:20px;background:white;min-width:0}
+button{border:0;background:#e7ecee;color:#17212a;padding:10px 15px;border-radius:10px;min-height:44px;font:inherit;font-weight:650;cursor:pointer}
+button:hover{box-shadow:0 0 0 2px #4289ba}
+button:focus-visible{outline:3px solid #398de0;outline-offset:3px}
+button[aria-pressed=true],.slots button{background:#116aa7;color:white}
+.slots,.people{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.people{margin-bottom:20px}
+#message{padding:14px;background:#e3eff8;border-radius:14px 14px 14px 2px;margin-bottom:16px}
+#cancel{margin-top:12px;width:100%}
+#desk{background:#191e22;color:#fafaf6}
+.row{border-top:1px solid #42494d;padding:10px 0;font-size:14px}
+.row b{font-variant-numeric:tabular-nums;font-size:16px}
+.row span{color:#c7ced1}
+.row.held span{color:#ffda50}
+.row.confirmed span{color:#a1eac2}
+.actions{width:100%;display:flex;gap:8px}
+.actions button:first-child{background:#ffda50}
+#log{margin:18px 0;padding:12px 18px;border-left:4px solid #ecc335;background:#fffdf5}
+footer{font-size:14px}
+@media(max-width:700px){main{grid-template-columns:1fr}}
+</style>
+<header><b>WeM<mark>AI</mark>de &nbsp; / &nbsp; Demo 01</b><button id="reset">Reset day</button></header>
+<h1>One slot. Two customers.</h1>
+<p>Simulate a Telegram booking flow. Request a time, switch customers to check availability and review the request as the operator. All times are UTC on one fictional day.</p>
+<main>
+<section>
+<h2>01 &nbsp; Customer</h2>
+<div class="people"><button id="alex">Alex</button><button id="sam">Sam</button></div>
+<div id="message" aria-live="polite"></div>
+<div id="times" class="slots"></div>
+<button hidden id="cancel">Cancel appointment</button>
+</section>
+<section id="desk"><h2>02 &nbsp; Operator</h2><div id="schedule"></div></section>
+</main>
+<div id="log" role="status">Choose a time. No real messages or calendar updates will be sent.</div>
+<footer><span>Runs locally · no sign-in · resets on reload</span><a href="https://wemaide.com/insights/telegram-booking-bot#booking-demo">Read the booking guide ↗</a></footer>
+<script src="booking.js"></script>
+<script>
+const byId = id => document.getElementById(id);
+let schedule = createSchedule();
+let customer = "Alex";
+function button(label, action) {
+  const control = document.createElement("button");
+  control.textContent = label;
+  control.onclick = action;
+  return control;
+}
+
+function render(event) {
+  byId("log").textContent = event;
+  for (const name of ["Alex", "Sam"]) {
+    const picker = byId(name.toLowerCase());
+    picker.setAttribute("aria-pressed", String(customer === name));
+    picker.onclick = () => { customer = name; render("Viewing " + name + "’s schedule."); };
+  }
+  const rows = schedule.agenda();
+  const visit = schedule.visit(customer);
+  const hold = rows.find(r => r.customer === customer && r.status === "held");
+  const summary = visit ? "Confirmed at " + visit.time + ". Reminder at " + visit.reminder + ". " : "";
+  byId("message").textContent = summary + (hold ? "Awaiting review for " + hold.time + "." :
+    visit ? "Select a new time to request a move." : "Choose a time for a 30-minute visit.");
+  byId("cancel").hidden = !visit || Boolean(hold);
+  byId("times").replaceChildren();
+  byId("schedule").replaceChildren();
+  for (const row of rows) {
+    if (!hold && row.status === "free") {
+      byId("times").append(button(row.time, () => {
+        const result = schedule.request(customer, row.time);
+        render(result.error || customer + " requested " + row.time + ". Review the hold under Operator.");
+      }));
+    }
+    const line = document.createElement("div");
+    line.className = "row " + row.status;
+    const time = document.createElement("b");
+    time.textContent = row.time;
+    const label = document.createElement("span");
+    label.textContent = row.customer ? row.customer + " · " + row.status : "Available";
+    line.append(time, label);
+    if (row.status === "held") {
+      const controls = document.createElement("div");
+      controls.className = "actions";
+      for (const choice of ["Confirm", "Decline"]) {
+        const btn = button(choice, () => {
+          const result = schedule.decide(row.id, choice.toLowerCase());
+          const updated = result.visit;
+          render(result.error || choice + " · " + row.customer + " · " + row.time + ". " +
+            (updated ? "Confirmed at " + updated.time + ". Reminder at " + updated.reminder + "." : "No booking."));
+        });
+        btn.setAttribute("aria-label", choice + " " + row.customer + " at " + row.time);
+        controls.append(btn);
+      }
+      line.append(controls);
+    }
+    byId("schedule").append(line);
+  }
+}
+byId("cancel").onclick = () => {
+  schedule.cancel(customer);
+  render(customer + " cancelled. The slot is free and the reminder is cleared.");
+};
+byId("reset").onclick = () => {
+  schedule = createSchedule();
+  customer = "Alex";
+  render("Day reset. All six slots are available.");
+};
+render(byId("log").textContent);
+</script>
+</html>
